@@ -26,10 +26,23 @@ export type Eip1193Provider = {
 export type VerificationStats = {
   verifiedCount: number;
   matchedCount: number;
-  latestUrl: string;
-  latestKeyword: string;
-  latestResult: boolean;
-  latestReason: string;
+};
+
+/**
+ * One submission's own on-chain record, read back with
+ * `get_request_result(request_id)`. The UI renders only these records, never a
+ * global "latest result".
+ */
+export type RequestRecord = {
+  requestId: string;
+  url: string;
+  keyword: string;
+  matches: boolean;
+  reason: string;
+  fingerprint: string;
+  seq: number;
+  verifiedCount: number;
+  matchedCount: number;
 };
 
 async function chainFor(network: NetworkKey): Promise<GenLayerChain> {
@@ -130,8 +143,26 @@ export async function ensureWalletChain(
 
 export const CONTRACT_METHODS = {
   write: "verify_url_keyword",
-  read: "get_stats",
+  readStats: "get_stats",
+  readRequest: "get_request_result",
 } as const;
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** A fresh id per submission: the key the verdict is stored and read under. */
+export function newRequestId(): string {
+  const cryptoApi = globalThis.crypto as Crypto | undefined;
+  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function isRequestId(value: string): boolean {
+  return REQUEST_ID_PATTERN.test(value);
+}
 
 type Record_ = Record<string, unknown>;
 
@@ -196,10 +227,29 @@ export function normalizeStats(raw: unknown): VerificationStats | null {
   return {
     verifiedCount: asNumber(record.verified_count),
     matchedCount: asNumber(record.matched_count),
-    latestUrl: asString(record.latest_url),
-    latestKeyword: asString(record.latest_keyword),
-    latestResult: asBoolean(record.latest_result),
-    latestReason: asString(record.latest_reason),
+  };
+}
+
+/**
+ * Normalize `get_request_result(request_id)`: the contract returns the JSON
+ * string it stored for that one submission (empty string when unknown).
+ */
+export function parseRequestRecord(raw: unknown): RequestRecord | null {
+  const record = toRecord(raw);
+  if (!record) return null;
+  const requestId = asString(record.request_id);
+  const url = asString(record.url);
+  if (!requestId || !url) return null;
+  return {
+    requestId,
+    url,
+    keyword: asString(record.target_keyword),
+    matches: asBoolean(record.matches),
+    reason: asString(record.reason),
+    fingerprint: asString(record.content_fingerprint),
+    seq: asNumber(record.seq),
+    verifiedCount: asNumber(record.verified_count),
+    matchedCount: asNumber(record.matched_count),
   };
 }
 
@@ -209,7 +259,7 @@ export async function readStats(
 ): Promise<VerificationStats> {
   const raw = await client.readContract({
     address,
-    functionName: CONTRACT_METHODS.read,
+    functionName: CONTRACT_METHODS.readStats,
     args: [],
     jsonSafeReturn: true,
   });
@@ -220,11 +270,48 @@ export async function readStats(
   return stats;
 }
 
+/** Read exactly one submission's record. `null` means it is not on-chain (yet). */
+export async function readRequestRecord(
+  client: Client,
+  address: WalletAddress,
+  requestId: string,
+): Promise<RequestRecord | null> {
+  const raw = await client.readContract({
+    address,
+    functionName: CONTRACT_METHODS.readRequest,
+    args: [requestId],
+    jsonSafeReturn: true,
+  });
+  return parseRequestRecord(raw);
+}
+
+/**
+ * Poll `get_request_result(request_id)` until this request's own record shows up.
+ * Only the record for `requestId` is ever returned; another request's result can
+ * never satisfy this wait.
+ */
+export async function waitForRequestRecord(
+  client: Client,
+  address: WalletAddress,
+  requestId: string,
+  options: { attempts?: number; intervalMs?: number } = {},
+): Promise<RequestRecord | null> {
+  const attempts = options.attempts ?? 6;
+  const intervalMs = options.intervalMs ?? 1500;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const record = await readRequestRecord(client, address, requestId);
+    if (record) return record;
+    if (attempt < attempts - 1) await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return null;
+}
+
 export type ContractProbe = {
   schema: ContractSchema;
   methods: string[];
   hasVerify: boolean;
   hasStats: boolean;
+  hasRequestResult: boolean;
 };
 
 /** Read the deployed contract schema to confirm the address really is a ContentVerifier. */
@@ -238,7 +325,8 @@ export async function probeContract(
     schema,
     methods,
     hasVerify: methods.includes(CONTRACT_METHODS.write),
-    hasStats: methods.includes(CONTRACT_METHODS.read),
+    hasStats: methods.includes(CONTRACT_METHODS.readStats),
+    hasRequestResult: methods.includes(CONTRACT_METHODS.readRequest),
   };
 }
 
@@ -259,8 +347,9 @@ export async function submitVerification(
   address: WalletAddress,
   url: string,
   keyword: string,
+  requestId: string,
 ): Promise<`0x${string}`> {
-  const args: CalldataEncodable[] = [url, keyword];
+  const args: CalldataEncodable[] = [url, keyword, requestId];
 
   try {
     const hash = await client.writeContract({

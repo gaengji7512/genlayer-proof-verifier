@@ -62,16 +62,23 @@ const METHOD_ROWS = [
   {
     name: "verify_url_keyword",
     kind: "write",
-    signature: "verify_url_keyword(url: str, target_keyword: str) -> bool",
+    signature: "verify_url_keyword(url: str, target_keyword: str, request_id: str) -> bool",
     description:
-      "Fetches the page, renders it to text, and asks the LLM whether the page satisfies the condition. The verdict is written only when validators independently reach the same boolean.",
+      "Fetches the page, renders it to text, and asks the LLM whether the page satisfies the condition. The verdict is written under request_id only when validators independently reach the same boolean. Reusing an id reverts.",
+  },
+  {
+    name: "get_request_result",
+    kind: "view",
+    signature: "get_request_result(request_id: str) -> str",
+    description:
+      "Returns the JSON record stored for exactly that submission — url, condition, matches, reason, fingerprint and seq — or an empty string when the id was never recorded. The console reads this, never a global latest value.",
   },
   {
     name: "get_stats",
     kind: "view",
     signature: "get_stats() -> dict",
     description:
-      "Returns verified_count, matched_count, latest_url, latest_keyword, latest_result and latest_reason — the panel above reads this directly from the contract.",
+      "Aggregate counters only: verified_count and matched_count. There is no latest_result field to misattribute a verdict with.",
   },
 ];
 
@@ -216,6 +223,14 @@ export default function Home() {
                       &ldquo;intelligent contract&rdquo;
                     </p>
                   </div>
+                  <div className="rounded-lg border border-white/[0.07] bg-ink-950/70 px-3 py-2">
+                    <p className="text-[10px] uppercase tracking-wider text-mist-600">
+                      request_id
+                    </p>
+                    <p className="mono mt-0.5 truncate text-[12px] text-mist-200">
+                      9f0f1c0e-6a1a-4c6e-9d35-0f0b1a2c3d4e
+                    </p>
+                  </div>
                 </div>
 
                 <div className="mt-3 flex items-center justify-between rounded-lg border border-mint-400/25 bg-mint-400/[0.07] px-3 py-2.5">
@@ -295,12 +310,12 @@ export default function Home() {
                 {
                   step: "02",
                   title: "Submit a verification",
-                  body: "The frontend signs verify_url_keyword(url, condition). Every validator fetches the page independently and answers the same yes/no task.",
+                  body: "The frontend signs verify_url_keyword(url, condition, request_id). Every validator fetches the page independently and answers the same yes/no task.",
                 },
                 {
                   step: "03",
-                  title: "Read the stored result",
-                  body: "Once finalized, get_stats() returns the counters and the latest verdict. The transaction hash is your proof.",
+                  title: "Read this request's result",
+                  body: "Once finalized, the app reads get_request_result(request_id) for that submission alone — identical or concurrent submissions each keep their own verdict.",
                 },
               ].map((item) => (
                 <div key={item.step} className="card card-pad">

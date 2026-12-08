@@ -43,3 +43,6 @@ Thumbs.db
 
 # typescript
 *.tsbuildinfo
+
+# genlayer-test artifacts
+artifacts/

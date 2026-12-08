@@ -10,7 +10,9 @@
     "prebuild": "npm run sync:contract",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:contract": "python3 -m pytest tests -v",
+    "verify:onchain": "node scripts/verify_concurrent_requests.mjs"
   },
   "dependencies": {
     "genlayer-js": "2.2.0",

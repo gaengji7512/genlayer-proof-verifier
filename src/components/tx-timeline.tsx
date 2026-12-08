@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { TxStage } from "@/lib/genlayer";
+import type { RequestRecord, TxStage } from "@/lib/genlayer";
 import { explorerTxUrl, type NetworkKey } from "@/lib/networks";
 import { CopyButton, StatusDot } from "@/components/primitives";
 import {
@@ -23,11 +23,24 @@ export type TxView = {
   finishedAt?: number;
 };
 
+/** One submission, tracked by its own request id from signature to its record. */
+export type VerifyRequestView = TxView & {
+  requestId: string;
+  url: string;
+  keyword: string;
+  createdAt: number;
+  /** The record returned by get_request_result(this requestId). */
+  record?: RequestRecord;
+  recordState: "waiting" | "loading" | "ready" | "missing";
+};
+
 export type Verdict = {
   matches: boolean;
   reason: string;
   url: string;
   keyword: string;
+  requestId: string;
+  fingerprint?: string;
 };
 
 const STEPS = [
@@ -71,41 +84,94 @@ function useElapsed(startedAt?: number, finishedAt?: number) {
 }
 
 export function TransactionPanel({
-  tx,
+  request,
   network,
-  verdict,
+  onReadRecord,
+  onDismiss,
 }: {
-  tx: TxView;
+  request: VerifyRequestView;
   network: NetworkKey;
-  verdict: Verdict | null;
+  onReadRecord: (requestId: string) => void;
+  onDismiss: (requestId: string) => void;
 }) {
+  const tx = request;
+  const verdict: Verdict | null = request.record
+    ? {
+        matches: request.record.matches,
+        reason: request.record.reason,
+        url: request.record.url,
+        keyword: request.record.keyword,
+        requestId: request.record.requestId,
+        fingerprint: request.record.fingerprint,
+      }
+    : null;
   const elapsed = useElapsed(tx.startedAt, tx.finishedAt);
   const failed = tx.stage === "failed";
   const active = ["signing", "submitted", "consensus", "decided"].includes(tx.stage);
   const txHash = tx.hash;
+  const reading = request.recordState === "loading";
 
   return (
     <section className={`card ${active ? "live-border" : ""}`}>
       <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
-        <div className="flex items-center gap-2">
-          <StatusDot tone={failed ? "error" : active ? "live" : tx.stage === "finalized" ? "ok" : "idle"} />
-          <h2 className="text-sm font-semibold text-white">Transaction</h2>
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusDot
+            tone={
+              failed
+                ? "error"
+                : active
+                  ? "live"
+                  : tx.stage === "finalized"
+                    ? request.recordState === "ready"
+                      ? "ok"
+                      : "error"
+                    : "idle"
+            }
+          />
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-white">Request</h2>
+            <p className="max-w-[34ch] truncate text-[11px] text-mist-500" title={tx.keyword}>
+              “{tx.keyword}”
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-mist-500">
+        <div className="flex shrink-0 items-center gap-2 text-[11px] text-mist-500">
           {tx.statusName ? (
             <span className="mono rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5">
               {tx.statusName}
             </span>
           ) : null}
           {elapsed ? <span>{elapsed}</span> : null}
+          <button
+            type="button"
+            className="btn-quiet"
+            onClick={() => onDismiss(tx.requestId)}
+            aria-label="Remove this request from the list"
+          >
+            <XIcon className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
       <div className="card-pad space-y-5">
+        <div className="rounded-xl border border-white/10 bg-ink-950/50 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-mist-600">
+                request_id (get_request_result)
+              </p>
+              <p className="mono truncate text-[12px] text-mist-200" title={tx.requestId}>
+                {tx.requestId}
+              </p>
+            </div>
+            <CopyButton value={tx.requestId} label="Copy" className="btn-quiet shrink-0" />
+          </div>
+          <p className="mt-1.5 break-all text-[11px] leading-relaxed text-mist-500">{tx.url}</p>
+        </div>
+
         {tx.stage === "idle" ? (
           <p className="text-xs leading-relaxed text-mist-500">
-            No transaction yet. Submit a verification and this panel follows it from
-            signature to finality.
+            Waiting for this request to start.
           </p>
         ) : (
           <ol className="space-y-4">
@@ -175,10 +241,34 @@ export function TransactionPanel({
             <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               Execution finished with <span className="mono">{tx.executionResult}</span>. The
-              contract reverted, so state was not updated — check the URL and that the page is
-              publicly reachable.
+              contract reverted, so no record exists for this request_id — check the URL and
+              that the page is publicly reachable.
             </span>
           </div>
+        ) : null}
+
+        {request.recordState === "missing" ? (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] px-3 py-2 text-[11px] leading-relaxed text-amber-300">
+            <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              This transaction is finalized, but `get_request_result({tx.requestId})` returned
+              no record yet. The result is never taken from another request; read it again by
+              this request_id.
+            </span>
+            <button
+              type="button"
+              className="btn-quiet ml-auto shrink-0"
+              onClick={() => onReadRecord(tx.requestId)}
+              disabled={reading}
+            >
+              {reading ? <Spinner className="h-3 w-3" /> : null}
+              <span>Read again</span>
+            </button>
+          </div>
+        ) : null}
+
+        {request.recordState === "ready" && !verdict ? (
+          <p className="text-[11px] text-mist-500">Record loaded.</p>
         ) : null}
 
         {tx.error ? (
@@ -235,6 +325,14 @@ export function TransactionPanel({
             </p>
             <p className="mt-1.5 break-all text-[11px] text-mist-500">
               “{verdict.keyword}” on {verdict.url}
+            </p>
+            <p className="mt-1 break-all text-[10px] text-mist-600">
+              record for request_id <span className="mono">{verdict.requestId}</span>
+              {verdict.fingerprint ? (
+                <>
+                  {" · "}page fingerprint <span className="mono">{verdict.fingerprint}</span>
+                </>
+              ) : null}
             </p>
           </div>
         ) : null}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRightIcon, Spinner } from "@/components/icons";
+import { ArrowRightIcon } from "@/components/icons";
 
 const EXAMPLES: Array<{ label: string; url: string; keyword: string }> = [
   {
@@ -23,11 +23,9 @@ const EXAMPLES: Array<{ label: string; url: string; keyword: string }> = [
 
 export function VerifyForm({
   onSubmit,
-  busy,
   ready,
 }: {
   onSubmit: (url: string, keyword: string) => void;
-  busy: boolean;
   ready: boolean;
 }) {
   const [url, setUrl] = useState("");
@@ -122,14 +120,14 @@ export function VerifyForm({
       ) : null}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy || !ready}>
-          {busy ? <Spinner /> : <ArrowRightIcon className="h-4 w-4" />}
-          {busy ? "Verifying on-chain…" : "Verify on-chain"}
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={!ready}>
+          <ArrowRightIcon className="h-4 w-4" />
+          Verify on-chain
         </button>
         <p className="text-[11px] leading-relaxed text-mist-600 sm:text-right">
           {ready
-            ? "One transaction · result stored on-chain"
-            : "Connect a wallet and set the contract address to enable writes"}
+            ? "One transaction · one request_id · submit more while others run"
+            : "Connect a wallet and a verified contract address to enable writes"}
         </p>
       </div>
     </form>
