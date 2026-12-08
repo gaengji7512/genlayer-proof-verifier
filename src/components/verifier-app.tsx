@@ -100,6 +100,13 @@ export function VerifierApp() {
     [],
   );
 
+  // Leaving the page stops every poller: no state updates after unmount.
+  useEffect(() => {
+    return () => {
+      sessionRef.current += 1;
+    };
+  }, []);
+
   const cancelInFlight = useCallback((message: string) => {
     sessionRef.current += 1;
     setRequests((previous) =>
